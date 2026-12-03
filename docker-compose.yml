@@ -1,0 +1,68 @@
+# Despliegue de producción del Sistema de Gestión CEF 18 en un VPS.
+# Estructura esperada en el servidor (por ejemplo, en /opt/cef18):
+#   cef18-backend/   cef18-frontend/   cef18-deploy/  (esta carpeta)
+name: cef18
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: cef18
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Falta POSTGRES_PASSWORD en .env}
+      POSTGRES_DB: cef18
+      TZ: America/Argentina/Tucuman
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cef18 -d cef18"]
+      interval: 5s
+      retries: 20
+    # Sin puertos publicados: la base solo es accesible desde la red interna de Docker
+
+  backend:
+    build: ../cef18-backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://cef18:${POSTGRES_PASSWORD}@db:5432/cef18
+      JWT_SECRET: ${JWT_SECRET:?Falta JWT_SECRET en .env}
+      JWT_EXPIRA_MINUTOS: ${JWT_EXPIRA_MINUTOS:-480}
+      CORS_ORIGINS: https://${DOMINIO}
+      SEGURO_ANTES_QUE_CUOTA: "true"
+      ROOT_PATH: /api
+      UVICORN_WORKERS: ${UVICORN_WORKERS:-2}
+      TZ: America/Argentina/Tucuman
+      ADMIN_USUARIO: ${ADMIN_USUARIO:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      ADMIN_DNI: ${ADMIN_DNI:-}
+      ADMIN_NOMBRE: ${ADMIN_NOMBRE:-}
+      ADMIN_APELLIDO: ${ADMIN_APELLIDO:-}
+
+  frontend:
+    build:
+      context: ../cef18-frontend
+      args:
+        VITE_API_URL: /api
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [backend, frontend]
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    environment:
+      DOMINIO: ${DOMINIO:?Falta DOMINIO en .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

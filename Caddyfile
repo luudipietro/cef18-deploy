@@ -1,0 +1,22 @@
+# Caddy obtiene y renueva solo el certificado HTTPS (Let's Encrypt) para el dominio.
+{$DOMINIO} {
+	encode gzip
+
+	# La API: /api/socios → backend /socios
+	handle_path /api/* {
+		reverse_proxy backend:8000
+	}
+
+	# Todo lo demás: la aplicación React
+	handle {
+		reverse_proxy frontend:80
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+}
