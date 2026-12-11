@@ -106,6 +106,20 @@ Abrir `https://DOMINIO` e ingresar con el administrador. Después:
    docker compose exec db psql -U cef18 -d cef18 -c "UPDATE producto SET precio_base = 55000, precio_cuota = 30000 WHERE tipo = 'SEGURO';"
    ```
 
+4. Cargar el **monto para el profesor por cada tipo de cuota** (`monto_profesor` del arancel). Es lo que la
+   liquidación paga por cada cuota cobrada de ese tipo. Empieza en **0**, tanto en una instalación nueva como en
+   una que se actualiza a la versión con liquidaciones; mientras siga en 0, las liquidaciones dan $ 0. Los montos
+   de este ejemplo son ilustrativos y los define el club:
+
+   ```bash
+   docker compose exec db psql -U cef18 -d cef18 -c "UPDATE arancel SET monto_profesor = 5000 WHERE nombre = 'Completa';"
+   docker compose exec db psql -U cef18 -d cef18 -c "UPDATE arancel SET monto_profesor = 4000 WHERE nombre = '2 Hermanos';"
+   docker compose exec db psql -U cef18 -d cef18 -c "SELECT nombre, monto, monto_profesor FROM arancel ORDER BY id;"
+   ```
+
+   Un cambio de `monto_profesor` vale para las liquidaciones que se generen después; las ya cerradas guardan el
+   monto con que se calcularon.
+
 La documentación interactiva de la API queda en `https://DOMINIO/api/docs`.
 
 ## 6. Copias de seguridad
@@ -164,3 +178,92 @@ Las migraciones de la base se aplican solas al arrancar el backend.
 Con Docker Desktop se puede levantar todo en la PC usando un `.env` con `DOMINIO=localhost`,
 `HTTP_PORT=8080` y `HTTPS_PORT=8443`, y entrar a `https://localhost:8443` (el navegador avisará que el certificado
 es local; se acepta la advertencia). Al terminar: `docker compose down -v`.
+
+## 11. Servidor compartido (ya tiene nginx + certbot) — caso del club
+
+Si el servidor ya aloja otros sistemas, **esta sección reemplaza a Caddy** y cambia algunos pasos:
+
+- **No activar ufw** (saltear el firewall del paso 2): puede cortar los otros sistemas. Además Docker publica puertos
+  por encima de ufw; por eso abajo se publican solo en `127.0.0.1`.
+- No reinstalar Docker si ya está, ni hacer `apt upgrade` sin planificarlo. Revisar memoria libre con `free -h`.
+- Antes de seguir, ver qué puertos están usados: `sudo ss -tlnp` (8100 y 8101 tienen que estar libres),
+  `ls /etc/nginx/sites-enabled/` y `sudo certbot certificates`. Si el puerto 80 no está abierto desde afuera o se usa
+  un puerto no estándar, cambian el `listen` y la forma de sacar el certificado (pendiente de confirmar).
+
+**Dominio** `gestion.mutualsueñoamarillo.com`: por la ñ, en `.env`, nginx y certbot se escribe en punycode:
+`gestion.xn--mutualsueoamarillo-v0b.com` (sin `https://` ni barra final). En el panel DNS, registro A `gestion`
+apuntando al servidor; comprobar con `dig +short gestion.xn--mutualsueoamarillo-v0b.com`.
+
+**a) Crear `cef18-deploy/docker-compose.override.yml` solo en el servidor** (Docker Compose lo toma solo):
+
+```yaml
+services:
+  caddy:
+    profiles: ["caddy"]          # queda desactivado
+  frontend:
+    ports:
+      - "127.0.0.1:8100:80"
+  backend:
+    ports:
+      - "127.0.0.1:8101:8000"
+```
+
+Después, paso 5 (`docker compose up -d --build`): deben quedar 3 servicios (db, backend, frontend).
+
+**b) Sitio nuevo `/etc/nginx/sites-available/cef18`** (sin tocar los existentes):
+
+```nginx
+server {
+    listen 80;
+    server_name gestion.xn--mutualsueoamarillo-v0b.com;
+
+    location /api/ {
+        proxy_pass http://127.0.0.1:8101/;   # la barra final quita el /api
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location / {
+        proxy_pass http://127.0.0.1:8100;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+**c) Activar y certificar:**
+
+```bash
+sudo ln -s /etc/nginx/sites-available/cef18 /etc/nginx/sites-enabled/
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot --nginx -d gestion.xn--mutualsueoamarillo-v0b.com
+```
+
+## 12. Catálogos iniciales
+
+Están escritos en el código (`cef18-backend/app/infraestructura/inicializar.py`) y se cargan al arrancar **solo si la
+tabla de categorías está vacía**: categorías 2006–2022, aranceles, cuota social, seguro anual y métodos de pago. Para
+otros montos: editar el archivo antes del primer arranque, o por SQL en un sistema ya instalado (paso 5). El monto
+para el profesor de cada arancel (`monto_profesor`) no se carga: queda en 0 hasta definirlo (paso 5, punto 4). Las
+categorías nuevas (2023 en adelante) también se agregan por SQL. Verificar con
+`docker compose logs backend | grep -E "Catálogos|Usuarios"`.
+
+## 13. Datos de prueba (cargar y borrar)
+
+Carga 24 socios ficticios con distintas situaciones (al día, con deuda, sin seguro, pagos parciales, descuento,
+varios métodos, anulaciones). Desde `cef18-deploy`:
+
+```bash
+docker compose up -d --build backend     # solo si el script se copió después del último build
+docker compose exec backend python -m app.infraestructura.datos_prueba cargar
+docker compose exec backend python -m app.infraestructura.datos_prueba borrar   # pide escribir SI
+```
+
+En la PC de desarrollo: `uv run python -m app.infraestructura.datos_prueba cargar|borrar` (en `cef18-backend`).
+
+- Solo se borran socios con DNI `999000xx` **y** dirección «DATO DE PRUEBA» (no editarles la dirección), con sus cargos
+  y cobros. No registrar cobros reales a socios de prueba.
+- Conviene probar antes de usar el sistema en serio: los cobros de prueba gastan números de comprobante (la numeración
+  vuelve a 1 solo si al borrar no queda ningún cobro). Con datos reales cargados, hacer `./backup.sh` antes.
