@@ -58,6 +58,13 @@ git clone git@github.com:USUARIO/cef18-deploy.git
 
 (Para clonar repos privados, agregar la clave SSH pública del servidor como *deploy key* de cada repo.)
 
+Después, pasar el backend y el frontend a la **versión** que se va a instalar (un tag, ver paso 7):
+
+```bash
+git -C cef18-backend checkout v0.9.0
+git -C cef18-frontend checkout v0.9.0
+```
+
 **Opción B — copiar desde la PC** (sin GitHub), desde la carpeta del proyecto:
 
 ```bash
@@ -98,27 +105,13 @@ Abrir `https://DOMINIO` e ingresar con el administrador. Después:
 1. En **⚙ Usuarios**, cambiar la contraseña del administrador y crear los usuarios del secretario y del encargado
    de pagos.
 2. Borrar `ADMIN_PASSWORD` del archivo `.env` (ya no se usa).
-3. Revisar los **montos de aranceles y del seguro**. Se cargan con los valores de la planilla de agosto de 2026 y
-   todavía no hay una pantalla para editarlos; por ahora se actualizan así:
-
-   ```bash
-   docker compose exec db psql -U cef18 -d cef18 -c "UPDATE arancel SET monto = 50000 WHERE nombre = 'Completa';"
-   docker compose exec db psql -U cef18 -d cef18 -c "UPDATE producto SET precio_base = 55000, precio_cuota = 30000 WHERE tipo = 'SEGURO';"
-   ```
-
-4. Cargar el **monto para el profesor por cada tipo de cuota** (`monto_profesor` del arancel). Es lo que la
-   liquidación paga por cada cuota cobrada de ese tipo. Empieza en **0**, tanto en una instalación nueva como en
-   una que se actualiza a la versión con liquidaciones; mientras siga en 0, las liquidaciones dan $ 0. Los montos
-   de este ejemplo son ilustrativos y los define el club:
-
-   ```bash
-   docker compose exec db psql -U cef18 -d cef18 -c "UPDATE arancel SET monto_profesor = 5000 WHERE nombre = 'Completa';"
-   docker compose exec db psql -U cef18 -d cef18 -c "UPDATE arancel SET monto_profesor = 4000 WHERE nombre = '2 Hermanos';"
-   docker compose exec db psql -U cef18 -d cef18 -c "SELECT nombre, monto, monto_profesor FROM arancel ORDER BY id;"
-   ```
-
-   Un cambio de `monto_profesor` vale para las liquidaciones que se generen después; las ya cerradas guardan el
-   monto con que se calcularon.
+3. En **$ Montos** (botón de la barra o Alt + M, solo el administrador) revisar la **cuota social de cada arancel**
+   y el **precio del seguro**: se cargan con los valores de la planilla de agosto de 2026. Al cambiar un monto, las
+   cuotas o seguros pendientes se regeneran con el nuevo.
+4. En la misma pantalla cargar el **monto para el profesor por cada tipo de cuota**: es lo que la liquidación paga
+   por cada cuota cobrada de ese tipo. Empieza en **0**; mientras siga en 0, las liquidaciones dan $ 0. Un cambio
+   vale para las liquidaciones que se generen después; las cerradas guardan el monto con que se calcularon.
+5. En **3 Profes → Profesores**, cargar los profesores y asignarles sus categorías.
 
 La documentación interactiva de la API queda en `https://DOMINIO/api/docs`.
 
@@ -143,14 +136,32 @@ Para restaurar un backup (reemplaza todos los datos actuales; pide confirmación
 ./restaurar.sh backups/cef18_AAAA-MM-DD_HHMM.sql.gz
 ```
 
-## 7. Actualizar a una nueva versión
+## 7. Versiones y actualizaciones
+
+Cada versión que se instala es un **tag** de git con el mismo nombre en `cef18-backend` y `cef18-frontend`
+(`v0.9.0`, `v1.0.0`…). Se crea en la PC de desarrollo, siempre sobre `main` ya mergeado y probado:
 
 ```bash
-./actualizar.sh      # hace un backup, trae los cambios (git pull) y reconstruye los contenedores
+git tag -a v0.9.1 -m "Qué cambia"   # en cef18-backend y en cef18-frontend
+git push origin v0.9.1
 ```
 
+Criterio: el último número para arreglos (`v1.0.1`), el del medio cuando se agrega algo (`v1.1.0`); `v1.0.0` es la
+versión aprobada en el piloto.
+
+En el servidor, desde `cef18-deploy`:
+
+```bash
+./actualizar.sh            # muestra la versión instalada y las disponibles
+./actualizar.sh v0.9.1     # backup + pasa a esa versión + reconstruye
+```
+
+Las migraciones de la base se aplican solas al arrancar el backend. **Volver atrás** es instalar la versión
+anterior (`./actualizar.sh v0.9.0`); si la versión nueva tenía migraciones, además hay que restaurar el backup que
+hizo `actualizar.sh` antes de instalarla (`./restaurar.sh backups/...`), porque el código viejo no conoce las
+tablas nuevas. Los cambios de `cef18-deploy` (esta guía, los scripts) se traen con `git pull` en esta carpeta.
+
 Si el código se copió con la opción B, volver a ejecutar el `rsync` y luego `docker compose up -d --build`.
-Las migraciones de la base se aplican solas al arrancar el backend.
 
 ## 8. Comandos útiles
 

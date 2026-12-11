@@ -7,6 +7,6 @@ PostgreSQL, API (`cef18-backend`), aplicación web (`cef18-frontend`) y Caddy (H
 - `Caddyfile` — `/api/*` va a la API y el resto a la aplicación web; certificado HTTPS automático.
 - `.env.example` — variables a completar (dominio, claves, primer administrador).
 - `backup.sh` / `restaurar.sh` — copias de seguridad de la base.
-- `actualizar.sh` — backup + `git pull` + reconstrucción.
+- `actualizar.sh vX.Y.Z` — backup + pasa backend y frontend a esa versión (tag) + reconstrucción.
 
 La guía paso a paso está en **[DESPLIEGUE.md](DESPLIEGUE.md)**.
