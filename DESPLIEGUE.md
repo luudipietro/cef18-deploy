@@ -373,3 +373,38 @@ En la PC de desarrollo: `uv run python -m app.infraestructura.datos_prueba carga
   y cobros. No registrar cobros reales a socios de prueba.
 - Conviene probar antes de usar el sistema en serio: los cobros de prueba gastan números de comprobante (la numeración
   vuelve a 1 solo si al borrar no queda ningún cobro). Con datos reales cargados, hacer `./backup.sh` antes.
+
+## 14. Pasar la base del club (importada del Excel) al servidor
+
+Reemplaza **todos** los datos del servidor (también los de prueba) por la base de la PC de desarrollo, donde se
+importó el Excel del club (`importar_excel.py`, ver el backend). Los profesores no vienen del Excel: se cargan después
+en Profes → Profesores, con sus categorías.
+
+**1. En la PC (Git Bash), desde `cef18-deploy`:**
+
+```bash
+./exportar_base_local.sh          # deja ../backups/cef18_club_AAAA-MM-DD_HHMM.sql.gz y muestra un resumen
+scp ../backups/cef18_club_AAAA-MM-DD_HHMM.sql.gz deploy@SERVIDOR:~/cef18/cef18-deploy/
+```
+
+El archivo tiene datos personales de socios menores: solo `scp`, nunca mail, WhatsApp ni un repositorio.
+
+**2. En el servidor, como `deploy`, desde `~/cef18/cef18-deploy`:**
+
+```bash
+git pull                                   # trae migrar_base.sh
+./migrar_base.sh cef18_club_AAAA-MM-DD_HHMM.sql.gz
+```
+
+El script:
+
+- comprueba que el archivo esté sano y que el backend instalado conozca su revisión de la base;
+- pide escribir SI, hace `./backup.sh` y detiene el backend;
+- reemplaza la base y, **con el backend detenido**, pide una contraseña para cada usuario activo del archivo:
+  en blanco conserva la que ese usuario ya tenía en el servidor; si el usuario no existía en el servidor, en blanco
+  lo desactiva (por ejemplo, usuarios de prueba de la PC). Así nadie puede entrar con las contraseñas de desarrollo;
+- no arranca el backend si no queda ningún administrador activo, y si algo falla muestra el comando para volver
+  atrás con `./restaurar.sh` y el backup que acaba de hacer.
+
+**3. Después:** entrar con cada usuario, revisar una liquidación cerrada y la caja de un día, y borrar el archivo
+de los dos lados (`rm cef18_club_*.sql.gz` en el servidor; en la PC, de `backups/`).
