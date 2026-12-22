@@ -179,6 +179,8 @@ Si el código se copió con la opción B, volver a ejecutar el `rsync` y luego `
 
 - [ ] `.env` con claves largas y aleatorias; nunca subirlo a un repositorio.
 - [ ] Firewall activo con solo los puertos 22, 80 y 443.
+- [ ] HTTP redirige a HTTPS, con HSTS, y `/api/docs` responde 404 (servidor compartido: §11 d).
+- [ ] El ingreso se bloquea tras varios intentos fallidos (backend: 5 por usuario en 15 min; nginx: 10 por minuto por IP).
 - [ ] La base de datos no publica puertos (ya configurado en `docker-compose.yml`).
 - [ ] Contraseña del administrador cambiada después del primer ingreso y `ADMIN_PASSWORD` borrada del `.env`.
 - [ ] Backup diario programado y copia fuera del servidor.
@@ -251,6 +253,99 @@ sudo ln -s /etc/nginx/sites-available/cef18 /etc/nginx/sites-enabled/
 sudo nginx -t && sudo systemctl reload nginx
 sudo certbot --nginx -d gestion.xn--mutualsueoamarillo-v0b.com
 ```
+
+**d) Dejar el sitio en su versión final** (también en un servidor que ya estaba andando): HTTP redirige a HTTPS, el
+navegador recuerda usar siempre HTTPS (HSTS), la documentación de la API no se ve desde afuera y el ingreso acepta
+**10 intentos por minuto desde una misma IP** (además, el backend bloquea 15 minutos a un usuario después de 5
+contraseñas equivocadas). Primero guardar una copia y mirar qué agregó certbot:
+
+```bash
+sudo cp /etc/nginx/sites-available/cef18 ~/cef18-nginx-antes.conf
+sudo cat /etc/nginx/sites-available/cef18      # las líneas «# managed by Certbot»
+```
+
+Después reemplazar el archivo con `sudo nano /etc/nginx/sites-available/cef18` por este (si las rutas del certificado
+que dejó certbot son otras, usar las suyas):
+
+```nginx
+# Ingreso: 10 intentos por minuto por IP (la zona es de este sitio; el nombre no choca con los otros sistemas)
+limit_req_zone $binary_remote_addr zone=cef18_login:10m rate=10r/m;
+
+server {
+    listen 80;
+    server_name gestion.xn--mutualsueoamarillo-v0b.com;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    server_name gestion.xn--mutualsueoamarillo-v0b.com;
+
+    ssl_certificate /etc/letsencrypt/live/gestion.xn--mutualsueoamarillo-v0b.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/gestion.xn--mutualsueoamarillo-v0b.com/privkey.pem;
+    include /etc/letsencrypt/options-ssl-nginx.conf;
+    ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
+
+    server_tokens off;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+
+    # Documentación interactiva de la API: no se publica (el backend también la apaga con API_DOCS=false)
+    location ~ ^/api/(docs|redoc|openapi\.json) {
+        return 404;
+    }
+
+    location = /api/auth/login {
+        limit_req zone=cef18_login burst=5 nodelay;
+        limit_req_status 429;
+        error_page 429 = @demasiados_intentos;
+        proxy_pass http://127.0.0.1:8101/auth/login;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location @demasiados_intentos {
+        default_type application/json;
+        return 429 '{"detail":"Demasiados intentos desde esta conexión. Esperá un minuto y probá de nuevo."}';
+    }
+
+    location /api/ {
+        proxy_pass http://127.0.0.1:8101/;   # la barra final quita el /api
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location / {
+        proxy_pass http://127.0.0.1:8100;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+Probarlo y aplicarlo (si `nginx -t` da error, no recargar: volver a la copia con
+`sudo cp ~/cef18-nginx-antes.conf /etc/nginx/sites-available/cef18`):
+
+```bash
+sudo nginx -t && sudo systemctl reload nginx
+D=gestion.xn--mutualsueoamarillo-v0b.com
+curl -sI http://$D | head -3                                    # 301 y Location: https://...
+curl -sI https://$D | grep -i strict-transport                  # Strict-Transport-Security: max-age=31536000
+curl -s -o /dev/null -w '%{http_code}\n' https://$D/api/docs    # 404
+for i in $(seq 1 17); do curl -s -o /dev/null -w '%{http_code} ' -X POST https://$D/api/auth/login \
+  -H 'Content-Type: application/json' -d '{"username":"prueba-limite","password":"x"}'; done; echo
+# cinco 401 y después 429 (del backend y de nginx); el usuario «prueba-limite» no existe, no bloquea a nadie real
+sudo certbot renew --dry-run                                    # la renovación del certificado sigue andando
+```
+
+El backend toma `API_DOCS=false` del `docker-compose.yml` de `cef18-deploy`: después de `git pull` en esa carpeta,
+`docker compose up -d backend` (o el próximo `./actualizar.sh`).
 
 ## 12. Catálogos iniciales
 

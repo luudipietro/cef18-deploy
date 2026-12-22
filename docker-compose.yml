@@ -32,6 +32,7 @@ services:
       JWT_EXPIRA_MINUTOS: ${JWT_EXPIRA_MINUTOS:-480}
       CORS_ORIGINS: https://${DOMINIO}
       SEGURO_ANTES_QUE_CUOTA: "true"
+      API_DOCS: "false"            # sin /api/docs ni /api/openapi.json públicos
       ROOT_PATH: /api
       UVICORN_WORKERS: ${UVICORN_WORKERS:-2}
       TZ: America/Argentina/Tucuman
