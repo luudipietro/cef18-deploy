@@ -121,14 +121,26 @@ La documentación interactiva de la API queda en `https://DOMINIO/api/docs`.
 ./backup.sh                      # genera backups/cef18_AAAA-MM-DD_HHMM.sql.gz (conserva los últimos 30)
 ```
 
-Programarlo todos los días a las 2:00 con `crontab -e`:
+El archivo recibe su nombre definitivo solo si la copia salió completa; si falla, avisa y los anteriores no se tocan.
 
-```
-0 2 * * * /opt/cef18/cef18-deploy/backup.sh >> /opt/cef18/cef18-deploy/backups/backup.log 2>&1
+**Todos los días, automático** (en el servidor, con el usuario que maneja Docker; no toca las otras tareas del cron):
+
+```bash
+./programar_backup.sh            # a las 2:00 del servidor; otra hora: ./programar_backup.sh 4
+cat backups/backup.log           # al día siguiente: «Backup generado: ...»
 ```
 
-**Importante:** guardar también una copia **fuera del VPS** (por ejemplo, descargarla periódicamente a la PC con
-`scp`/`rsync` o subirla a un almacenamiento externo). Si el servidor se pierde, los backups locales se pierden con él.
+**Copia fuera del VPS** (si el servidor se pierde, los backups que están en él se pierden también). En la PC, con
+PowerShell, desde `cef18-deploy`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\traer_backup.ps1              # baja el último y controla que llegó entero
+powershell -ExecutionPolicy Bypass -File .\traer_backup.ps1 -Programar   # además, todos los días a las 10:00
+```
+
+Se guarda en `backups/servidor/`, fuera de los repositorios. `-Programar` necesita entrar por SSH con clave (sin
+contraseña). Si el puerto o la carpeta son otros: `-Puerto`, `-Servidor usuario@host`, `-Remoto carpeta`. Los archivos
+**no están cifrados** y tienen datos de menores: no compartirlos ni subirlos a una nube.
 
 Para restaurar un backup (reemplaza todos los datos actuales; pide confirmación):
 
